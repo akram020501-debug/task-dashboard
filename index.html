@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Shared Task Dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<style>
+body{
+  font-family: Arial, sans-serif;
+  background:#f4f6f8;
+  margin:0;
+  padding:15px;
+}
+h2{text-align:center;}
+
+#pinScreen{
+  max-width:350px;
+  margin:80px auto;
+  background:#fff;
+  padding:20px;
+  border-radius:6px;
+  box-shadow:0 2px 8px rgba(0,0,0,.1);
+}
+#pinScreen input, #pinScreen button{
+  width:100%;
+  padding:10px;
+  margin-top:10px;
+}
+
+#dashboard{display:none;}
+
+form{
+  display:grid;
+  grid-template-columns: repeat(auto-fit,minmax(150px,1fr)) auto;
+  gap:8px;
+  margin-bottom:12px;
+}
+
+input,button{
+  padding:8px;
+}
+
+table{
+  width:100%;
+  border-collapse:collapse;
+  background:#fff;
+}
+th,td{
+  border:1px solid #ccc;
+  padding:8px;
+}
+th{background:#e9ecef;}
+
+tbody tr{
+  cursor:grab;
+}
+tbody tr.dragging{
+  opacity:0.5;
+  background:#dfe6ee;
+}
+
+.delete{
+  background:red;
+  color:#fff;
+  border:none;
+  padding:4px 8px;
+}
+</style>
+</head>
+
+<body>
+
+<!-- PIN SCREEN -->
+<div id="pinScreen">
+  <h3>Enter Access PIN</h3>
+  <input type="password" id="pinInput" placeholder="6-digit PIN">
+  <button onclick="login()">Enter</button>
+  <p id="pinError" style="color:red;"></p>
+</div>
+
+<!-- DASHBOARD -->
+<div id="dashboard">
+  <h2>Shared Task Dashboard</h2>
+
+  <form id="taskForm">
+    <input placeholder="Task" required>
+    <input placeholder="Data kisko chahiye" required>
+    <input placeholder="Data kon prepare karega" required>
+    <input placeholder="Time required" required>
+    <button>Add</button>
+  </form>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Priority</th>
+        <th>Task</th>
+        <th>Data Required By</th>
+        <th>Prepared By</th>
+        <th>Time Required</th>
+        <th>Action</th>
+      </tr>
+    </thead>
+    <tbody id="taskBody"></tbody>
+  </table>
+</div>
+
+<script>
+const API_URL = "https://script.google.com/macros/s/AKfycbw9tiP-sjpjStpdi0c5O2IRZSrJ3Kuw3aH6ZTdyr1CgWPVuufpnGDtg_cqwHJrPvOftUw/exec";
+const PIN = "786786";
+
+const pinScreen = document.getElementById("pinScreen");
+const dashboard = document.getElementById("dashboard");
+const tbody = document.getElementById("taskBody");
+let draggedRow = null;
+
+/* ---------- LOGIN ---------- */
+function login(){
+  const entered = document.getElementById("pinInput").value;
+  if(entered === PIN){
+    pinScreen.style.display="none";
+    dashboard.style.display="block";
+    loadData();
+    setInterval(loadData,3000); // auto sync
+  } else {
+    document.getElementById("pinError").innerText="Invalid PIN";
+  }
+}
+
+/* ---------- LOAD DATA ---------- */
+function loadData(){
+  fetch(`${API_URL}?pin=${PIN}`)
+    .then(r=>r.json())
+    .then(data=>{
+      tbody.innerHTML="";
+      data.forEach(r=>{
+        const tr=document.createElement("tr");
+        tr.draggable=true;
+        tr.innerHTML=`
+          <td>${r[0]}</td>
+          <td>${r[1]}</td>
+          <td>${r[2]}</td>
+          <td>${r[3]}</td>
+          <td>${r[4]}</td>
+          <td><button class="delete">Delete</button></td>
+        `;
+        tbody.appendChild(tr);
+      });
+      enableDrag();
+    });
+}
+
+/* ---------- SAVE DATA ---------- */
+function saveData(){
+  const rows=[...tbody.rows].map((r,i)=>[
+    i+1,
+    r.cells[1].innerText,
+    r.cells[2].innerText,
+    r.cells[3].innerText,
+    r.cells[4].innerText
+  ]);
+
+  fetch(API_URL,{
+    method:"POST",
+    body:JSON.stringify({pin:PIN,data:rows})
+  });
+}
+
+/* ---------- ADD TASK ---------- */
+document.getElementById("taskForm").addEventListener("submit",e=>{
+  e.preventDefault();
+  const i=e.target.querySelectorAll("input");
+
+  const tr=document.createElement("tr");
+  tr.draggable=true;
+  tr.innerHTML=`
+    <td></td>
+    <td>${i[0].value}</td>
+    <td>${i[1].value}</td>
+    <td>${i[2].value}</td>
+    <td>${i[3].value}</td>
+    <td><button class="delete">Delete</button></td>
+  `;
+  tbody.appendChild(tr);
+  i.forEach(x=>x.value="");
+  renumber();
+  enableDrag();
+  saveData();
+});
+
+/* ---------- DRAG & DROP ---------- */
+function enableDrag(){
+  [...tbody.rows].forEach(r=>{
+    r.addEventListener("dragstart",()=>{
+      draggedRow=r;
+      r.classList.add("dragging");
+    });
+    r.addEventListener("dragend",()=>{
+      r.classList.remove("dragging");
+      renumber();
+      saveData();
+    });
+    r.querySelector(".delete").onclick=()=>{
+      r.remove();
+      renumber();
+      saveData();
+    };
+  });
+}
+
+tbody.addEventListener("dragover",e=>{
+  e.preventDefault();
+  const after=getAfter(e.clientY);
+  if(after==null) tbody.appendChild(draggedRow);
+  else tbody.insertBefore(draggedRow,after);
+});
+
+function getAfter(y){
+  const rows=[...tbody.querySelectorAll("tr:not(.dragging)")];
+  return rows.reduce((c,r)=>{
+    const b=r.getBoundingClientRect();
+    const o=y-b.top-b.height/2;
+    if(o<0 && o>c.o) return {o:o,e:r};
+    return c;
+  },{o:-9999}).e;
+}
+
+function renumber(){
+  [...tbody.rows].forEach((r,i)=>r.cells[0].innerText=i+1);
+}
+</script>
+
+</body>
+</html>
